@@ -1,7 +1,7 @@
 // src/components/BlockchainNav.js
-import { useState, useEffect, useContext } from "react";
-import { NavLink, ScrollArea } from "@mantine/core";
-import { IconChevronRight } from "@tabler/icons-react";
+import { useState, useEffect, useContext, useCallback } from "react";
+import { NavLink, ScrollArea, Button, Group, Text } from "@mantine/core";
+import { IconChevronRight, IconRefresh } from "@tabler/icons-react";
 import { ethers } from "ethers";
 import { notifications } from "@mantine/notifications";
 import {
@@ -17,6 +17,7 @@ import { ThemeContext } from "../../main.jsx"; // Adjust path as needed
 const ERC20_METADATA_ABI = [
   "function symbol() view returns (string)",
   "function name() view returns (string)",
+  "function decimals() view returns (uint8)",
 ];
 
 const BlockchainNav = () => {
@@ -30,98 +31,127 @@ const BlockchainNav = () => {
     setLog,
     setBalance,
     setTokenPairsFetched,
+    tokenListsVersion,
   } = useAppContext();
   const [tokenLists, setTokenLists] = useState({});
+  const [refreshing, setRefreshing] = useState(false);
   const { setPrimaryColor } = useContext(ThemeContext);
 
-  useEffect(() => {
-    const fetchTokens = async () => {
-      const newTokenLists = {};
-      for (const blockchain of BLOCKCHAINS) {
-        if (!blockchain.isBridge || !["base", "bsc"].includes(blockchain.id)) {
-          continue;
-        }
-        const chainAddresses = addressesForChain(blockchain.id);
-        if (!chainAddresses?.bridgeAddress) continue;
+  const fetchTokens = useCallback(async () => {
+    const newTokenLists = {};
+    for (const blockchain of BLOCKCHAINS) {
+      if (!blockchain.isBridge || !["base", "bsc"].includes(blockchain.id)) {
+        continue;
+      }
+      const chainAddresses = addressesForChain(blockchain.id);
+      if (!chainAddresses?.bridgeAddress) continue;
 
-        try {
-          const provider = providerForChain(blockchain);
-          const bridge = new ethers.Contract(
-            chainAddresses.bridgeAddress,
-            BRIDGE_ABI,
-            provider
-          );
-          const supportedTokens = await bridge.getSupportedTokens();
-          const nativeToken = nativeTokenForChain(blockchain.id);
+      try {
+        const provider = providerForChain(blockchain);
+        const bridge = new ethers.Contract(
+          chainAddresses.bridgeAddress,
+          BRIDGE_ABI,
+          provider
+        );
+        const supportedTokens = await bridge.getSupportedTokens();
+        const nativeToken = nativeTokenForChain(blockchain.id);
 
-          const tokenDetails = (
-            await Promise.all(
-              supportedTokens.map(async (original) => {
-                try {
-                  const pair = await bridge.tokenPairs(original);
-                  if (pair.wrappedToken === ethers.ZeroAddress) return null;
+        const tokenDetails = (
+          await Promise.all(
+            supportedTokens.map(async (original) => {
+              try {
+                const pair = await bridge.tokenPairs(original);
+                if (pair.wrappedToken === ethers.ZeroAddress) return null;
 
-                  if (
-                    original.toLowerCase() === ethers.ZeroAddress.toLowerCase()
-                  ) {
-                    if (!nativeToken) return null;
-                    return {
-                      original,
-                      wrapped: pair.wrappedToken,
-                      name: nativeToken.name,
-                      symbol: nativeToken.symbol,
-                      decimals: 18,
-                    };
-                  }
-
-                  const wrappedContract = new ethers.Contract(
-                    pair.wrappedToken,
-                    ERC20_METADATA_ABI,
-                    provider
-                  );
-                  const [name, symbol] = await Promise.all([
-                    wrappedContract.name(),
-                    wrappedContract.symbol(),
-                  ]);
+                if (
+                  original.toLowerCase() === ethers.ZeroAddress.toLowerCase()
+                ) {
+                  if (!nativeToken) return null;
                   return {
                     original,
                     wrapped: pair.wrappedToken,
-                    name,
-                    symbol,
+                    name: nativeToken.name,
+                    symbol: nativeToken.symbol,
                     decimals: 18,
                   };
-                } catch (error) {
-                  console.warn(
-                    `Error fetching pair for original token ${original}:`,
-                    error
-                  );
-                  return null;
                 }
-              })
-            )
-          ).filter(Boolean);
 
-          newTokenLists[blockchain.id] = tokenDetails;
-        } catch (error) {
-          console.error(`Error fetching tokens for ${blockchain.name}:`, error);
-          notifications.show({
-            title: "Error",
-            message: `Failed to load tokens for ${blockchain.name}`,
-            color: "red",
-          });
-        }
-      }
-      setTokenLists(newTokenLists);
-      if (newTokenLists[selectedBlockchain.id]) {
-        setTokenPairs(newTokenLists[selectedBlockchain.id]);
-      }
-    };
+                const wrappedContract = new ethers.Contract(
+                  pair.wrappedToken,
+                  ERC20_METADATA_ABI,
+                  provider
+                );
+                const [name, symbol, decimals] = await Promise.all([
+                  wrappedContract.name(),
+                  wrappedContract.symbol(),
+                  wrappedContract.decimals(),
+                ]);
+                return {
+                  original,
+                  wrapped: pair.wrappedToken,
+                  name,
+                  symbol,
+                  decimals: Number(decimals),
+                };
+              } catch (error) {
+                console.warn(
+                  `Error fetching pair for original token ${original}:`,
+                  error
+                );
+                return null;
+              }
+            })
+          )
+        ).filter(Boolean);
 
-    fetchTokens();
+        newTokenLists[blockchain.id] = tokenDetails;
+      } catch (error) {
+        console.error(`Error fetching tokens for ${blockchain.name}:`, error);
+        notifications.show({
+          title: "Error",
+          message: `Failed to load tokens for ${blockchain.name}`,
+          color: "red",
+        });
+      }
+    }
+    setTokenLists(newTokenLists);
+    if (newTokenLists[selectedBlockchain.id]) {
+      setTokenPairs(newTokenLists[selectedBlockchain.id]);
+    }
   }, [selectedBlockchain, setTokenPairs]);
+
+  useEffect(() => {
+    fetchTokens();
+    const onFocus = () => fetchTokens();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [fetchTokens, tokenListsVersion]);
+
+  const handleRefreshTokens = async () => {
+    setRefreshing(true);
+    try {
+      await fetchTokens();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   return (
     <ScrollArea style={{ height: "100vh" }}>
+      <Group justify="space-between" mb="xs">
+        <Text size="xs" c="dimmed">
+          Tokens from bridge
+        </Text>
+        <Button
+          size="xs"
+          variant="subtle"
+          loading={refreshing}
+          onClick={handleRefreshTokens}
+          leftSection={<IconRefresh size={14} />}
+        >
+          Refresh
+        </Button>
+      </Group>
       {BLOCKCHAINS.map((blockchain) => (
         <NavLink
           key={blockchain.id}

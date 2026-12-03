@@ -18,7 +18,7 @@ import React from "react";
 import { IconCopy, IconTrash, IconUpload } from "@tabler/icons-react";
 import AmountInput from "./AmountInput";
 import { generateSHA256, getP2PKH } from "../../utils/hdWallet";
-import { BRIDGE_ABI, baseAddresses, localProvider } from "../../shared/constants";
+import { BRIDGE_ABI, baseAddresses, localProvider, UNISWAP_V2_ROUTER_ABI } from "../../shared/constants";
 import YadaCoin from "../../blockchains/YadaCoin";
 
 function loadStoredUnwraps() {
@@ -351,15 +351,16 @@ const TokenManagementForm = ({
   };
 
   const quoteMinOut = async (amount) => {
-    const pool = new ethers.Contract(
-      baseAddresses.poolAddress,
-      ["function reserveUsdc() view returns (uint256)", "function reserveWyda() view returns (uint256)"],
+    const router = new ethers.Contract(
+      baseAddresses.uniswapV2RouterAddress,
+      UNISWAP_V2_ROUTER_ABI,
       localProvider
     );
-    const reserveUsdc = await pool.reserveUsdc();
-    const reserveWyda = await pool.reserveWyda();
-    if (reserveUsdc === 0n || reserveWyda === 0n) return 0n;
-    return ((reserveWyda * amount) / (reserveUsdc + amount)) * 99n / 100n;
+    const amounts = await router.getAmountsOut(amount, [
+      baseAddresses.usdcAddress,
+      baseAddresses.yadaERC20Address,
+    ]);
+    return (amounts[amounts.length - 1] * 99n) / 100n;
   };
 
   const swapPermit = async (request) => {
@@ -389,7 +390,7 @@ const TokenManagementForm = ({
     const amount = BigInt(request.value);
     const tx = await bridge.relaySwap({
       usdc: baseAddresses.usdcAddress,
-      pool: baseAddresses.poolAddress,
+      pool: baseAddresses.swapAdapterAddress || baseAddresses.poolAddress,
       wyda: baseAddresses.yadaERC20Address,
       user: request.wallet_address,
       amount,

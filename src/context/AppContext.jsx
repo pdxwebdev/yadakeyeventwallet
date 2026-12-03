@@ -76,6 +76,11 @@ export const AppProvider = ({ children }) => {
   const [loading, setLoading] = useState(false);
   const [signer, setSigner] = useState(null);
   const [tokenPairs, setTokenPairs] = useState([]);
+  const [tokenListsVersion, setTokenListsVersion] = useState(0);
+  const bumpTokenListsVersion = useCallback(
+    () => setTokenListsVersion((v) => v + 1),
+    []
+  );
   const [selectedOriginal, setSelectedOriginal] = useState("");
   const [supportedTokens, setSupportedTokens] = useState([]); // New: List of supported tokens
   const [selectedToken, setSelectedToken] = useState(ethers.ZeroAddress); // New: Selected token
@@ -187,6 +192,8 @@ export const AppProvider = ({ children }) => {
       setSendWrapped,
       tokenPairsFetched,
       setTokenPairsFetched,
+      tokenListsVersion,
+      bumpTokenListsVersion,
       pancakeRouter,
       setPancakeRouter,
       useLpToken,
@@ -237,6 +244,8 @@ export const AppProvider = ({ children }) => {
       isOwner,
       sendWrapped,
       tokenPairsFetched,
+      tokenListsVersion,
+      bumpTokenListsVersion,
       pancakeRouter,
       useLpToken,
       agents,

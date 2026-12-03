@@ -5,6 +5,7 @@ import WrappedTokenArtifact from "../utils/abis/WrappedToken.json";
 import WrappedNativeTokenArtifact from "../utils/abis/WrappedNativeToken.json";
 import MockERC20Artifact from "../utils/abis/MockERC20.json";
 import AgentRegistryArtifact from "../utils/abis/AgentRegistry.json";
+import baseDeployment from "./baseDeployment.json";
 export const BRIDGE_ABI = BridgeArtifact.abi;
 export const BRIDGE_UPGRADE_ABI = BridgeArtifact.abi;
 export const KEYLOG_REGISTRY_ABI = KeyLogRegistryArtifact.abi;
@@ -175,6 +176,12 @@ export const baseAddresses = {
   yadaERC20Address: "0x1E9c172610b6251A1e3Bf916b9Ea47f506072651",
   poolAddress: "0x7beCd9Bbe91DE47eD60da5DE70eb280f947Dd44B",
   usdcAddress: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  uniswapV2RouterAddress: "0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24",
+  uniswapV2FactoryAddress: "0x8909Dc15e40173Ff4699343b6eB8132c65e18eC6",
+  // Set by scripts/migrateBaseUniswapV2.js after the adapter is deployed.
+  swapAdapterAddress: baseDeployment.swapAdapterAddress || "",
+  // Discovered at runtime from the factory; set after the pair is created.
+  uniswapV2PairAddress: baseDeployment.uniswapV2PairAddress || "",
   configured: true,
 };
 
@@ -233,21 +240,33 @@ export const nativeTokenForChain = (chainId) => {
 };
 
 export const knownTokensForChain = (chainId) => {
-  const tokenAddress =
-    chainId === "base"
-      ? baseAddresses.yadaERC20Address
-      : chainId === "bsc"
-      ? addresses.yadaERC20Address
-      : null;
-  if (!tokenAddress) return [];
-  return [
-    {
-      address: tokenAddress,
-      name: "Wrapped YadaCoin",
-      symbol: "WYDA",
-      decimals: 18,
-    },
-  ];
+  if (chainId === "base") {
+    return [
+      {
+        address: baseAddresses.yadaERC20Address,
+        name: "Wrapped YadaCoin",
+        symbol: "WYDA",
+        decimals: 18,
+      },
+      {
+        address: baseAddresses.usdcAddress,
+        name: "USD Coin",
+        symbol: "USDC",
+        decimals: 6,
+      },
+    ];
+  }
+  if (chainId === "bsc") {
+    return [
+      {
+        address: addresses.yadaERC20Address,
+        name: "Wrapped YadaCoin",
+        symbol: "WYDA",
+        decimals: 18,
+      },
+    ];
+  }
+  return [];
 };
 
 export const tokensForChain = (chainId) => {
@@ -285,6 +304,35 @@ export const PANCAKE_ROUTER_ABI = [
 
   // === CRITICAL: Add this line ===
   "function getAmountsOut(uint amountIn, address[] calldata path) external view returns (uint[] memory amounts)",
+];
+
+export const UNISWAP_V2_ROUTER_ABI = [
+  "function factory() view returns (address)",
+  "function getAmountsOut(uint256 amountIn, address[] calldata path) view returns (uint256[] memory amounts)",
+  "function swapExactTokensForTokens(uint256 amountIn, uint256 amountOutMin, address[] calldata path, address to, uint256 deadline) returns (uint256[] memory amounts)",
+  "function addLiquidity(address tokenA, address tokenB, uint256 amountADesired, uint256 amountBDesired, uint256 amountAMin, uint256 amountBMin, address to, uint256 deadline) returns (uint256 amountA, uint256 amountB, uint256 liquidity)",
+  "function removeLiquidity(address tokenA, address tokenB, uint256 liquidity, uint256 amountAMin, uint256 amountBMin, address to, uint256 deadline) returns (uint256 amountA, uint256 amountB)",
+];
+
+export const UNISWAP_V2_FACTORY_ABI = [
+  "function getPair(address tokenA, address tokenB) view returns (address pair)",
+];
+
+export const UNISWAP_V2_PAIR_ABI = [
+  "function token0() view returns (address)",
+  "function getReserves() view returns (uint112 reserve0, uint112 reserve1, uint32 blockTimestampLast)",
+  "function totalSupply() view returns (uint256)",
+  "function balanceOf(address owner) view returns (uint256)",
+  "function allowance(address owner, address spender) view returns (uint256)",
+  "function approve(address spender, uint256 amount) returns (bool)",
+];
+
+export const UNISWAP_V2_SWAP_ADAPTER_ABI = [
+  "function swapUsdcForWyda(uint256 amountIn, uint256 minOut) returns (uint256 amountOut)",
+  "function quoteUsdcForWyda(uint256 amountIn) view returns (uint256)",
+  "function reserveUsdc() view returns (uint256)",
+  "function reserveWyda() view returns (uint256)",
+  "function pair() view returns (address)",
 ];
 
 export const YADA_PRICE_MARKET_ABI = [

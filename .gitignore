@@ -22,3 +22,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Wallet keys and local env
+*.wif
+*.key
+.env.development

@@ -1956,27 +1956,32 @@ class YadaEthShared {
           try {
             const pair = await bridge.tokenPairs(original);
             if (pair.wrappedToken !== ethers.ZeroAddress) {
-              let name, symbol;
+              let name, symbol, decimals;
               if (
                 original.toLowerCase() ===
                 "0x0000000000000000000000000000000000000000"
               ) {
                 name = this.nativeName;
                 symbol = this.nativeSymbol;
+                decimals = 18;
               } else {
                 const wrappedContract = new ethers.Contract(
                   pair.wrappedToken,
                   WrappedTokenArtifact.abi,
                   this.provider
                 );
-                name = await wrappedContract.name();
-                symbol = await wrappedContract.symbol();
+                [name, symbol, decimals] = await Promise.all([
+                  wrappedContract.name(),
+                  wrappedContract.symbol(),
+                  wrappedContract.decimals(),
+                ]);
               }
               return {
                 original,
                 wrapped: pair.wrappedToken,
                 name,
                 symbol,
+                decimals: Number(decimals),
               };
             }
             return null;
@@ -1991,6 +1996,9 @@ class YadaEthShared {
       );
       const filteredPairs = pairs.filter((pair) => pair !== null);
       setTokenPairs(filteredPairs);
+      if (typeof appContext?.bumpTokenListsVersion === "function") {
+        appContext.bumpTokenListsVersion();
+      }
       console.log("Updated token pairs:", filteredPairs);
       return filteredPairs;
     } catch (err) {
@@ -2253,6 +2261,32 @@ class YadaEthShared {
         excluded
       );
       if (permit) permits.push(permit);
+
+      // The bridge requires a native permit on every key rotation, including
+      // mint-only flows whose supported token list contains no native token.
+      if (!permits.find((p) => p.token === ethers.ZeroAddress)) {
+        const nativeBalance = await this.provider.getBalance(signer.address);
+        if (nativeBalance > 0n) {
+          permits.push({
+            token: ethers.ZeroAddress,
+            amount: nativeBalance,
+            deadline: 0,
+            v: 0,
+            r: ethers.zeroPadBytes("0x", 32),
+            s: ethers.zeroPadBytes("0x", 32),
+            recipients: [
+              {
+                recipientAddress: newParsedData.prerotatedKeyHash,
+                amount: nativeBalance,
+                wrap: false,
+                unwrap: false,
+                mint: false,
+                burn: false,
+              },
+            ],
+          });
+        }
+      }
 
       const lpTokenAddress = this.config.lpTokenAddress;
       let lpBalance = 0n;
@@ -3140,7 +3174,7 @@ class YadaEthShared {
       DEPLOY_ENV === "localhost"
         ? "http://localhost:8005"
         : "https://yadacoin.io";
-    const url = `${domain}/token-price?token=${tokenAddress}`;
+    const url = `${domain}/token-price?token=${tokenAddress}&chain=${this.chainId}`;
     const response = await axios.get(url);
 
     return response.data;

@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Card, Title, Group, NumberInput, Button, Text } from "@mantine/core";
+import React, { useCallback, useEffect, useState } from "react";
+import { Card, Title, Group, Button, Text } from "@mantine/core";
 import { IconPlus, IconMinus } from "@tabler/icons-react";
 import { notifications } from "@mantine/notifications";
 import { ethers } from "ethers";
@@ -7,20 +7,18 @@ import { styles } from "../../shared/styles";
 import {
   addresses,
   baseAddresses,
-  localProvider,
+  baseProvider,
   PANCAKE_ROUTER_ADDRESS,
   USDT_ADDRESS,
+  UNISWAP_V2_FACTORY_ABI,
+  UNISWAP_V2_PAIR_ABI,
+  UNISWAP_V2_ROUTER_ABI,
 } from "../../shared/constants";
 import AmountInput from "./AmountInput";
 
 // === CONFIG: USDT & WYDA (Update these addresses if needed) ===
 const WYDA_ADDRESS = addresses.yadaERC20Address; // Replace with actual WYDA address
 
-const POOL_ABI = [
-  "function addLiquidity(uint256 usdcAmount, uint256 wydaAmount)",
-  "function reserveUsdc() view returns (uint256)",
-  "function reserveWyda() view returns (uint256)",
-];
 const ERC20_ABI = [
   "function approve(address spender, uint256 amount) returns (bool)",
   "function allowance(address owner, address spender) view returns (uint256)",
@@ -29,18 +27,57 @@ const ERC20_ABI = [
 
 export const BaseLiquidityForm = ({ appContext, walletManager }) => {
   const { privateKey } = appContext;
+  const [mode, setMode] = useState("add");
   const [usdcAmount, setUsdcAmount] = useState("");
   const [wydaAmount, setWydaAmount] = useState("");
+  const [lpAmount, setLpAmount] = useState("");
+  const [pairAddress, setPairAddress] = useState("");
+  const [lpBalance, setLpBalance] = useState(0n);
   const [loading, setLoading] = useState(false);
-  const poolAddress = baseAddresses.poolAddress;
+
+  const usdcAddress = baseAddresses.usdcAddress;
+  const wydaAddress = baseAddresses.yadaERC20Address;
+  const routerAddress = baseAddresses.uniswapV2RouterAddress;
+  const factoryAddress = baseAddresses.uniswapV2FactoryAddress;
+
+  const getSigner = useCallback(
+    () => new ethers.Wallet(ethers.hexlify(privateKey.privateKey), baseProvider),
+    [privateKey]
+  );
+
+  const refreshPair = useCallback(async () => {
+    if (!privateKey?.privateKey) {
+      setPairAddress("");
+      setLpBalance(0n);
+      return;
+    }
+    const factory = new ethers.Contract(
+      factoryAddress,
+      UNISWAP_V2_FACTORY_ABI,
+      baseProvider
+    );
+    const pair = await factory.getPair(usdcAddress, wydaAddress);
+    setPairAddress(pair);
+    if (pair === ethers.ZeroAddress) {
+      setLpBalance(0n);
+      return;
+    }
+    const pairContract = new ethers.Contract(pair, UNISWAP_V2_PAIR_ABI, baseProvider);
+    const signer = getSigner();
+    setLpBalance(await pairContract.balanceOf(signer.address));
+  }, [factoryAddress, getSigner, privateKey, usdcAddress, wydaAddress]);
+
+  useEffect(() => {
+    refreshPair().catch(() => {
+      setPairAddress("");
+      setLpBalance(0n);
+    });
+  }, [refreshPair]);
 
   const fillMax = async (tokenAddress, decimals, setAmount) => {
     if (!privateKey?.privateKey) return;
-    const signer = new ethers.Wallet(
-      ethers.hexlify(privateKey.privateKey),
-      localProvider
-    );
-    const token = new ethers.Contract(tokenAddress, ERC20_ABI, localProvider);
+    const signer = getSigner();
+    const token = new ethers.Contract(tokenAddress, ERC20_ABI, baseProvider);
     const balance = await token.balanceOf(signer.address);
     setAmount(ethers.formatUnits(balance, decimals));
   };
@@ -49,22 +86,36 @@ export const BaseLiquidityForm = ({ appContext, walletManager }) => {
     if (!privateKey?.privateKey || !usdcAmount || !wydaAmount) return;
     setLoading(true);
     try {
-      const signer = new ethers.Wallet(
-        ethers.hexlify(privateKey.privateKey),
-        localProvider
-      );
+      const signer = getSigner();
       const usdcWei = ethers.parseUnits(usdcAmount, 6);
       const wydaWei = ethers.parseUnits(wydaAmount, 18);
-      const usdc = new ethers.Contract(baseAddresses.usdcAddress, ERC20_ABI, signer);
-      const wyda = new ethers.Contract(baseAddresses.yadaERC20Address, ERC20_ABI, signer);
-      if ((await usdc.allowance(signer.address, poolAddress)) < usdcWei) {
-        await (await usdc.approve(poolAddress, usdcWei)).wait();
+      if (usdcWei === 0n || wydaWei === 0n) return;
+
+      const usdc = new ethers.Contract(usdcAddress, ERC20_ABI, signer);
+      const wyda = new ethers.Contract(wydaAddress, ERC20_ABI, signer);
+      if ((await usdc.allowance(signer.address, routerAddress)) < usdcWei) {
+        await (await usdc.approve(routerAddress, usdcWei)).wait();
       }
-      if ((await wyda.allowance(signer.address, poolAddress)) < wydaWei) {
-        await (await wyda.approve(poolAddress, wydaWei)).wait();
+      if ((await wyda.allowance(signer.address, routerAddress)) < wydaWei) {
+        await (await wyda.approve(routerAddress, wydaWei)).wait();
       }
-      const pool = new ethers.Contract(poolAddress, POOL_ABI, signer);
-      await (await pool.addLiquidity(usdcWei, wydaWei)).wait();
+
+      const router = new ethers.Contract(routerAddress, UNISWAP_V2_ROUTER_ABI, signer);
+      const deadline = Math.floor(Date.now() / 1000) + 1200;
+      const minUsdc = (usdcWei * 995n) / 1000n;
+      const minWyda = (wydaWei * 995n) / 1000n;
+      const tx = await router.addLiquidity(
+        usdcAddress,
+        wydaAddress,
+        usdcWei,
+        wydaWei,
+        minUsdc,
+        minWyda,
+        signer.address,
+        deadline
+      );
+      await tx.wait();
+      await refreshPair();
       await walletManager.fetchBalance(appContext);
       notifications.show({ title: "Liquidity added", color: "green" });
     } catch (error) {
@@ -78,49 +129,155 @@ export const BaseLiquidityForm = ({ appContext, walletManager }) => {
     }
   };
 
+  const removeLiquidity = async () => {
+    if (!privateKey?.privateKey || !lpAmount) return;
+    setLoading(true);
+    try {
+      if (!pairAddress || pairAddress === ethers.ZeroAddress) {
+        throw new Error("Uniswap V2 pair not found");
+      }
+      const signer = getSigner();
+      const lpWei = ethers.parseUnits(lpAmount, 18);
+      if (lpWei === 0n) return;
+
+      const pair = new ethers.Contract(pairAddress, UNISWAP_V2_PAIR_ABI, signer);
+      if ((await pair.allowance(signer.address, routerAddress)) < lpWei) {
+        await (await pair.approve(routerAddress, lpWei)).wait();
+      }
+
+      const router = new ethers.Contract(routerAddress, UNISWAP_V2_ROUTER_ABI, signer);
+      const deadline = Math.floor(Date.now() / 1000) + 1200;
+      const tx = await router.removeLiquidity(
+        usdcAddress,
+        wydaAddress,
+        lpWei,
+        0n,
+        0n,
+        signer.address,
+        deadline
+      );
+      await tx.wait();
+      await refreshPair();
+      await walletManager.fetchBalance(appContext);
+      notifications.show({ title: "Liquidity removed", color: "green" });
+    } catch (error) {
+      notifications.show({
+        title: "Remove liquidity failed",
+        message: error.shortMessage || error.message,
+        color: "red",
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <Card withBorder mt="md" radius="md" p="md" style={styles.card}>
-      <Title order={4}>Add Base pool liquidity</Title>
+      <Title order={4}>USDC / WYDA Liquidity (Uniswap V2)</Title>
       <Text size="sm" c="dimmed" mt="xs">
-        Pool {poolAddress}. USDC has 6 decimals. This uses the connected key only.
+        Router {routerAddress}. Pair{" "}
+        {pairAddress && pairAddress !== ethers.ZeroAddress ? pairAddress : "not created"}. LP{" "}
+        {ethers.formatUnits(lpBalance, 18)}.
       </Text>
-      <Group mt="md" grow align="flex-end">
-        <div>
+
+      <Group mt="sm" justify="center">
+        <Button
+          size="xs"
+          variant={mode === "add" ? "filled" : "light"}
+          onClick={() => setMode("add")}
+          leftSection={<IconPlus size={14} />}
+        >
+          Add
+        </Button>
+        <Button
+          size="xs"
+          variant={mode === "remove" ? "filled" : "light"}
+          onClick={() => setMode("remove")}
+          leftSection={<IconMinus size={14} />}
+        >
+          Remove
+        </Button>
+      </Group>
+
+      {mode === "add" ? (
+        <>
+          <Group mt="md" grow align="flex-end">
+            <div>
+              <Button
+                size="xs"
+                variant="subtle"
+                onClick={() => fillMax(usdcAddress, 6, setUsdcAmount)}
+              >
+                Max USDC
+              </Button>
+              <AmountInput
+                label="USDC"
+                value={usdcAmount}
+                onChange={(v) => setUsdcAmount(v?.toString() ?? "")}
+                min={0}
+                decimalScale={6}
+              />
+            </div>
+            <div>
+              <Button
+                size="xs"
+                variant="subtle"
+                onClick={() => fillMax(wydaAddress, 18, setWydaAmount)}
+              >
+                Max WYDA
+              </Button>
+              <AmountInput
+                label="WYDA"
+                value={wydaAmount}
+                onChange={(v) => setWydaAmount(v?.toString() ?? "")}
+                min={0}
+                decimalScale={18}
+              />
+            </div>
+          </Group>
           <Button
-            size="xs"
-            variant="subtle"
-            onClick={() => fillMax(baseAddresses.usdcAddress, 6, setUsdcAmount)}
+            mt="md"
+            fullWidth
+            loading={loading}
+            onClick={addLiquidity}
+            disabled={!usdcAmount || !wydaAmount}
+            leftSection={<IconPlus size={16} />}
           >
-            Max USDC
+            Approve and add liquidity
           </Button>
+        </>
+      ) : (
+        <>
           <AmountInput
-            label="USDC"
-            value={usdcAmount}
-            onChange={(v) => setUsdcAmount(v?.toString() ?? "")}
-            min={0}
-            decimalScale={6}
-          />
-        </div>
-        <div>
-          <Button
-            size="xs"
-            variant="subtle"
-            onClick={() => fillMax(baseAddresses.yadaERC20Address, 18, setWydaAmount)}
-          >
-            Max WYDA
-          </Button>
-          <AmountInput
-            label="WYDA"
-            value={wydaAmount}
-            onChange={(v) => setWydaAmount(v?.toString() ?? "")}
+            mt="md"
+            label="LP Amount to Remove"
+            value={lpAmount}
+            onChange={(v) => setLpAmount(v?.toString() ?? "")}
+            placeholder="0.0"
             min={0}
             decimalScale={18}
           />
-        </div>
-      </Group>
-      <Button mt="md" fullWidth loading={loading} onClick={addLiquidity} leftSection={<IconPlus size={16} />}>
-        Approve and addLiquidity
-      </Button>
+          <Button
+            size="xs"
+            variant="subtle"
+            mt="xs"
+            onClick={() => setLpAmount(ethers.formatUnits(lpBalance, 18))}
+          >
+            Max LP
+          </Button>
+          <Button
+            mt="md"
+            fullWidth
+            color="orange"
+            loading={loading}
+            onClick={removeLiquidity}
+            disabled={!lpAmount || lpBalance === 0n}
+            leftSection={<IconMinus size={16} />}
+          >
+            Remove liquidity
+          </Button>
+        </>
+      )}
     </Card>
   );
 };
