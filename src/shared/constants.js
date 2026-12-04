@@ -168,20 +168,49 @@ export const providerForChain = (chainOrId) => {
 };
 
 export const baseAddresses = {
-  keyLogRegistryAddress: "0x9E47882d784c17cD7b91dad45F2A97e461DEE117",
-  bridgeAddress: "0x762D33a4cc7cCd3102028eab25D1Fb73Beae5cB2",
-  wrappedTokenImplementation: "0x6CAD92725F3DD4E12108DEa5144Dbc0B2a3e30F6",
-  beaconAddress: "0xca975e5bE160Fe9a793914B7cea98B44DeDa3B67",
-  factoryAddress: "0x73F5185DE87d0761a1eD6b1CfF92a1F02CB21f2e",
-  yadaERC20Address: "0x1E9c172610b6251A1e3Bf916b9Ea47f506072651",
-  poolAddress: "0x7beCd9Bbe91DE47eD60da5DE70eb280f947Dd44B",
-  usdcAddress: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-  uniswapV2RouterAddress: "0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24",
-  uniswapV2FactoryAddress: "0x8909Dc15e40173Ff4699343b6eB8132c65e18eC6",
+  keyLogRegistryAddress:
+    baseDeployment.keyLogRegistryAddress ||
+    "0x9E47882d784c17cD7b91dad45F2A97e461DEE117",
+  bridgeAddress:
+    baseDeployment.bridgeAddress ||
+    "0x862187E6038139d68D3A2eAdD2098368f414dB57",
+  wrappedTokenImplementation:
+    baseDeployment.wrappedTokenImplementation ||
+    "0x6CAD92725F3DD4E12108DEa5144Dbc0B2a3e30F6",
+  beaconAddress:
+    baseDeployment.beaconAddress ||
+    "0x139603E3a036Ea45E9c891fbb38c19e93358c0fd",
+  factoryAddress: baseDeployment.factoryAddress || "",
+  yadaERC20Address:
+    baseDeployment.yadaERC20Address ||
+    "0x1E9c172610b6251A1e3Bf916b9Ea47f506072651",
+  poolAddress:
+    baseDeployment.poolAddress ||
+    "0x7beCd9Bbe91DE47eD60da5DE70eb280f947Dd44B",
+  usdcAddress:
+    baseDeployment.usdcAddress ||
+    "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  uniswapV2RouterAddress:
+    baseDeployment.uniswapV2RouterAddress ||
+    "0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24",
+  uniswapV2FactoryAddress:
+    baseDeployment.uniswapV2FactoryAddress ||
+    "0x8909Dc15e40173Ff4699343b6eB8132c65e18eC6",
   // Set by scripts/migrateBaseUniswapV2.js after the adapter is deployed.
   swapAdapterAddress: baseDeployment.swapAdapterAddress || "",
   // Discovered at runtime from the factory; set after the pair is created.
   uniswapV2PairAddress: baseDeployment.uniswapV2PairAddress || "",
+  // Set by scripts/deployBaseBridgeFix.js after the replacement bridge is live.
+  legacyBridgeAddress:
+    baseDeployment.legacyBridgeAddress ||
+    "0x762D33a4cc7cCd3102028eab25D1Fb73Beae5cB2",
+  wrappedWydaAddress:
+    baseDeployment.wrappedWydaAddress ||
+    "0x0842f69c42817CB14F4C6dc923289C159fd9e28e",
+  wrappedUsdcAddress:
+    baseDeployment.wrappedUsdcAddress ||
+    "0x23b5dd0Cc40298ad7Cd54ACB07eE0906A7baD136",
+  bridgeStartBlock: baseDeployment.bridgeStartBlock || 65787041,
   configured: true,
 };
 

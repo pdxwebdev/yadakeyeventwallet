@@ -122,7 +122,6 @@ contract Bridge is Ownable, ReentrancyGuard {
     address public relayer;
     address public feeSigner;
     address public wrappedTokenBeacon;
-    address public wrappedTokenFactory;
 
     struct TokenPairData {
         address originalToken;
@@ -182,10 +181,8 @@ contract Bridge is Ownable, ReentrancyGuard {
 
     constructor(address _keyLogRegistry, address _wrappedTokenBeacon, address _wrappedTokenFactory) Ownable(msg.sender) {
         if (_keyLogRegistry == address(0)) revert ZeroAddress();
-        // _wrappedTokenFactory may be zero here; set via setWrappedTokenFactory after deploy
         keyLogRegistry = KeyLogRegistry(_keyLogRegistry);
         wrappedTokenBeacon = _wrappedTokenBeacon;
-        wrappedTokenFactory = _wrappedTokenFactory;
     }
 
     function setFeeSigner(address _signer) external onlyOwner {
@@ -195,12 +192,12 @@ contract Bridge is Ownable, ReentrancyGuard {
 
     function rescueNative() external onlyOwner {
         uint256 amount = address(this).balance;
-        require(amount > 0, "Nothing to rescue");
+        if (amount == 0) revert AmountTooLow();
         _transferNative(owner(), amount);
     }
 
     function rescueERC20(address token, address to, uint256 amount) external onlyOwner {
-        require(to != address(0), "Zero address");
+        if (to == address(0)) revert ZeroAddress();
         IERC20(token).safeTransfer(to, amount);
     }
 
@@ -319,7 +316,7 @@ contract Bridge is Ownable, ReentrancyGuard {
             }
         }
         if (!hasNativeTransfer) revert MissingPermit();
-        require(msg.value > 0, "Native BNB payment required");
+        if (msg.value == 0) revert MissingPermit();
         if (requiresOwner && msg.sender != owner()) revert InvalidOwnershipTransfer();
 
         for (uint256 i = 0; i < ectx.permits.length; i++) {
@@ -422,8 +419,9 @@ contract Bridge is Ownable, ReentrancyGuard {
         HandlerContext memory hctx
     ) internal {
         TokenPairData memory pair = tokenPairs[permit.token];
+        if (pair.wrappedToken == address(0)) revert TokenPairNotSupported();
         if (!isNative) {
-            require(IERC20(pair.originalToken).balanceOf(hctx.user) >= recipient.amount, "Insufficient original balance for wrap");
+            if (IERC20(pair.originalToken).balanceOf(hctx.user) < recipient.amount) revert InsufficientBalance();
         }
 
         uint8 decimals = (permit.token == address(0)) ? 18 : IERC20WithDecimals(permit.token).decimals();
@@ -447,13 +445,14 @@ contract Bridge is Ownable, ReentrancyGuard {
         Recipient memory recipient,
         HandlerContext memory hctx
     ) internal {
+        TokenPairData memory pair = tokenPairs[permit.token];
+        if (pair.wrappedToken == address(0)) revert TokenPairNotSupported();
         // Balance check for unwrap
-        require(WrappedToken(permit.token).balanceOf(hctx.user) >= recipient.amount, "Insufficient wrapped balance for unwrap");
+        if (WrappedToken(permit.token).balanceOf(hctx.user) < recipient.amount) revert InsufficientBalance();
 
         IERC20(permit.token).safeTransferFrom(hctx.user, address(this), recipient.amount);
         WrappedToken(permit.token).burn(address(this), recipient.amount);
 
-        TokenPairData memory pair = tokenPairs[permit.token];
         uint8 decimals = (permit.token == address(0)) ? 18 : IERC20WithDecimals(permit.token).decimals();
         uint256 maxFeeRate = 10 ** decimals;
         uint256 tokenFee = (recipient.amount * hctx.feeRate) / maxFeeRate;
@@ -520,25 +519,7 @@ contract Bridge is Ownable, ReentrancyGuard {
         }
         if (owner() == msg.sender) {
             for (uint256 i = 0; i < ctx.newTokenPairs.length; i++) {
-                TokenPair memory pair = ctx.newTokenPairs[i];
-                if (tokenPairs[pair.originalToken].wrappedToken != address(0)) revert TokenPairExists();
-                require(supportedOriginalTokens.length < MAX_TOKEN_PAIRS, "max token pairs reached");
-                // Get the original token's decimals
-                uint8 tokenDecimals = (pair.originalToken == address(0)) ? 18 : IERC20WithDecimals(pair.originalToken).decimals();
-                // Use WrappedTokenFactory to deploy a new proxy pointing to the beacon
-                bytes memory initData = abi.encodeWithSelector(
-                    WrappedToken.initialize.selector,
-                    pair.tokenName,
-                    pair.tokenSymbol,
-                    address(this),
-                    address(keyLogRegistry),
-                    tokenDecimals
-                );
-                WrappedTokenProxy proxy = new WrappedTokenProxy(wrappedTokenBeacon, initData);
-                address wrappedToken = address(proxy);
-                tokenPairs[pair.originalToken] = TokenPairData(pair.originalToken, wrappedToken);
-                tokenPairs[wrappedToken] = TokenPairData(pair.originalToken, wrappedToken);
-                supportedOriginalTokens.push(pair.originalToken);
+                _registerTokenPair(ctx.newTokenPairs[i]);
             }
         }
         bool isPair = ctx.confirming.outputAddress != address(0);
@@ -591,6 +572,38 @@ contract Bridge is Ownable, ReentrancyGuard {
             }
         }
         nonces[msg.sender] += NONCE_INCREMENT;
+    }
+
+    function _registerTokenPair(TokenPair memory pair) internal {
+        if (tokenPairs[pair.originalToken].wrappedToken != address(0)) revert TokenPairExists();
+        if (supportedOriginalTokens.length >= MAX_TOKEN_PAIRS) revert AmountTooLow();
+        uint8 tokenDecimals = (pair.originalToken == address(0)) ? 18 : IERC20WithDecimals(pair.originalToken).decimals();
+        bytes memory initData = abi.encodeWithSelector(
+            WrappedToken.initialize.selector,
+            pair.tokenName,
+            pair.tokenSymbol,
+            address(this),
+            address(keyLogRegistry),
+            tokenDecimals
+        );
+        WrappedTokenProxy proxy = new WrappedTokenProxy(wrappedTokenBeacon, initData);
+        address wrappedToken = address(proxy);
+        tokenPairs[pair.originalToken] = TokenPairData(pair.originalToken, wrappedToken);
+        tokenPairs[wrappedToken] = TokenPairData(pair.originalToken, wrappedToken);
+        supportedOriginalTokens.push(pair.originalToken);
+    }
+
+    function seedTokenPair(
+        address originalToken,
+        string calldata tokenName,
+        string calldata tokenSymbol
+    ) external onlyOwner {
+        _registerTokenPair(TokenPair({
+            originalToken: originalToken,
+            tokenName: tokenName,
+            tokenSymbol: tokenSymbol,
+            wrappedToken: address(0)
+        }));
     }
 
     function transferBalanceToLatestKey(
@@ -709,11 +722,6 @@ contract Bridge is Ownable, ReentrancyGuard {
         wrappedTokenBeacon = _wrappedTokenBeacon;
     }
 
-    function setWrappedTokenFactory(address _wrappedTokenFactory) external onlyOwner {
-        if (_wrappedTokenFactory == address(0)) revert ZeroAddress();
-        wrappedTokenFactory = _wrappedTokenFactory;
-    }
-
     function unwrap(
         address wrappedToken,
         uint256 amount,
@@ -760,7 +768,7 @@ contract Bridge is Ownable, ReentrancyGuard {
     function _pullSwapBurn(RelaySwapRequest calldata req) private returns (uint256 out) {
         IERC20Permit2(req.usdc).permit(req.user, address(this), req.amount, req.deadline, req.v, req.r, req.s);
         IERC20(req.usdc).safeTransferFrom(req.user, address(this), req.amount);
-        require(IERC20Approve(req.usdc).approve(req.pool, req.amount), "approve");
+        if (!IERC20Approve(req.usdc).approve(req.pool, req.amount)) revert TransferFailed();
         out = IUsdcPool(req.pool).swapUsdcForWyda(req.amount, req.minOut);
         IMockERC20(req.wyda).burn(address(this), out);
     }
@@ -823,10 +831,10 @@ contract Bridge is Ownable, ReentrancyGuard {
 
         address existingOwnerAddress = getAddressFromPublicKey(existingOwnerPublicKey);
 
-        if (existingOwnerAddress != owner()) revert("Incorrect public key provided.");
+        if (existingOwnerAddress != owner()) revert InvalidPublicKey();
         (KeyLogEntry memory latest, bool exists) = keyLogRegistry.getLatestChainEntry(existingOwnerPublicKey);
 
-        require(exists, "Key log not initialized");
+        if (!exists) revert InvalidPublicKey();
 
         // Transfer ownership on both contracts atomically to maintain synchronization
         // Note: Fees will flow to the new owner after ownership transfer.

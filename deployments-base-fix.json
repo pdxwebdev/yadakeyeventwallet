@@ -1,0 +1,22 @@
+{
+  "oldBridge": "0x762D33a4cc7cCd3102028eab25D1Fb73Beae5cB2",
+  "registry": "0x9E47882d784c17cD7b91dad45F2A97e461DEE117",
+  "wyda": "0x1E9c172610b6251A1e3Bf916b9Ea47f506072651",
+  "usdc": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "owner": "0xcAaC842120AF5667c8C88Af9205171b7e2F54c3a",
+  "bridgeAddress": "0x862187E6038139d68D3A2eAdD2098368f414dB57",
+  "bridgeTx": "0xb8cc2b0160939d52ed07079e3e35f4079bc259a6982adff78f08d0c1dacc922e",
+  "bridgeStartBlock": 65787041,
+  "beaconAddress": "0x139603E3a036Ea45E9c891fbb38c19e93358c0fd",
+  "beaconTx": "0x0d8a4945ec0608e4e841ae698bad4d56f0f24b2dfc96882b68f0592ef198d298",
+  "setBeaconTx": "0xe625d1296d4c7d85e1b82552177902d7faa510fc25a22fb527623a6e81f20962",
+  "setFeeSignerTx": "0x357839c84ec951d7dd541410ef3fd45336090027090dad480347895cd9ee3679",
+  "wrappedWydaTx": "0xc172ff1bfbc403baef3a13530bf4412795f18184d9302ceefd4db91e2399dd8c",
+  "wrappedWyda": "0x0842f69c42817CB14F4C6dc923289C159fd9e28e",
+  "wrappedWydaOriginal": "0x1E9c172610b6251A1e3Bf916b9Ea47f506072651",
+  "wrappedUsdcTx": "0x84fd2842ec8280fabd5076718680d8beab28041865ddbb3bb4a6625657e6bad4",
+  "wrappedUsdc": "0x23b5dd0Cc40298ad7Cd54ACB07eE0906A7baD136",
+  "wrappedUsdcOriginal": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "setAuthorizedCallerTx": "0x04252dda40ab429204b270799469f7d785ac4563e2ccce57a8ebc1ea2a23efea",
+  "setWydaBridgeTx": "0xada173283a0c6bfb313a1d744cacd02441bc6a8078c6d94bb1969a04791d4aa0"
+}

@@ -72,7 +72,8 @@ function relationshipKeys(relationship) {
 
 const WRAP_ADDRESS = "16U1gAmHazqqEkbRE9KFPShAperjJreMRA";
 const WRAP_START_HEIGHT = 620273;
-const BASE_BRIDGE_START_BLOCK = 56248238;
+const BASE_BRIDGE_START_BLOCK =
+  baseAddresses.bridgeStartBlock || 56248238;
 const UNWRAP_STORAGE_KEY = "pendingYadaUnwraps";
 const UNWRAP_ATTEMPTS_KEY = "yadaUnwrapAttempts";
 const LOG_SPAN = 90000;

@@ -102,20 +102,6 @@ async function main() {
     save(deployments);
   }
 
-  if (!deployments.factoryAddress) {
-    const Factory = await ethers.getContractFactory(
-      "WrappedTokenFactory",
-      deployer
-    );
-    const factory = await Factory.deploy(
-      deployments.beaconAddress,
-      deployments.bridgeAddress
-    );
-    await factory.waitForDeployment();
-    deployments.factoryAddress = await factory.getAddress();
-    save(deployments);
-  }
-
   const bridge = await ethers.getContractAt(
     "Bridge",
     deployments.bridgeAddress,
@@ -123,11 +109,6 @@ async function main() {
   );
   if ((await bridge.wrappedTokenBeacon()) === ethers.ZeroAddress) {
     await (await bridge.setWrappedTokenBeacon(deployments.beaconAddress)).wait();
-  }
-  if ((await bridge.wrappedTokenFactory()) === ethers.ZeroAddress) {
-    await (
-      await bridge.setWrappedTokenFactory(deployments.factoryAddress)
-    ).wait();
   }
 
   const registry = await ethers.getContractAt(
