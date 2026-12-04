@@ -35,4 +35,6 @@ export const signatureFields = [
   "tuple(address,string,string,address)[]",
   "tuple(uint256,bytes,address,address,address,address)",
   "uint256",
+  "uint256",
+  "address",
 ];

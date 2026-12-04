@@ -173,13 +173,13 @@ export const baseAddresses = {
     "0x9E47882d784c17cD7b91dad45F2A97e461DEE117",
   bridgeAddress:
     baseDeployment.bridgeAddress ||
-    "0x862187E6038139d68D3A2eAdD2098368f414dB57",
+    "0xafa1ee2BEA5F8892c2a6B2aBDC0c7D35B2Fe6ec6",
   wrappedTokenImplementation:
     baseDeployment.wrappedTokenImplementation ||
-    "0x6CAD92725F3DD4E12108DEa5144Dbc0B2a3e30F6",
+    "0x59114617876Daf885b82984555dA2b2B30C35744",
   beaconAddress:
     baseDeployment.beaconAddress ||
-    "0x139603E3a036Ea45E9c891fbb38c19e93358c0fd",
+    "0x2B1415046a1026CF78597a1e3364A2FD66221E55",
   factoryAddress: baseDeployment.factoryAddress || "",
   yadaERC20Address:
     baseDeployment.yadaERC20Address ||
@@ -203,14 +203,14 @@ export const baseAddresses = {
   // Set by scripts/deployBaseBridgeFix.js after the replacement bridge is live.
   legacyBridgeAddress:
     baseDeployment.legacyBridgeAddress ||
-    "0x762D33a4cc7cCd3102028eab25D1Fb73Beae5cB2",
+    "0x862187E6038139d68D3A2eAdD2098368f414dB57",
   wrappedWydaAddress:
     baseDeployment.wrappedWydaAddress ||
-    "0x0842f69c42817CB14F4C6dc923289C159fd9e28e",
+    "",
   wrappedUsdcAddress:
     baseDeployment.wrappedUsdcAddress ||
-    "0x23b5dd0Cc40298ad7Cd54ACB07eE0906A7baD136",
-  bridgeStartBlock: baseDeployment.bridgeStartBlock || 65787041,
+    "",
+  bridgeStartBlock: baseDeployment.bridgeStartBlock || 65886594,
   configured: true,
 };
 

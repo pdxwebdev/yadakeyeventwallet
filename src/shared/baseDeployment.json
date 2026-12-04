@@ -1,14 +1,14 @@
 {
   "swapAdapterAddress": "0x9bBC288388AF2715f72058B2191Ed7fAFB5EC75F",
   "uniswapV2PairAddress": "0xcC9EDbc800EF150bd302c2f52Ce689918171760F",
-  "bridgeAddress": "0x862187E6038139d68D3A2eAdD2098368f414dB57",
-  "beaconAddress": "0x139603E3a036Ea45E9c891fbb38c19e93358c0fd",
-  "wrappedTokenImplementation": "0x6CAD92725F3DD4E12108DEa5144Dbc0B2a3e30F6",
+  "bridgeAddress": "0xafa1ee2BEA5F8892c2a6B2aBDC0c7D35B2Fe6ec6",
+  "beaconAddress": "0x2B1415046a1026CF78597a1e3364A2FD66221E55",
+  "wrappedTokenImplementation": "0x59114617876Daf885b82984555dA2b2B30C35744",
   "keyLogRegistryAddress": "0x9E47882d784c17cD7b91dad45F2A97e461DEE117",
   "yadaERC20Address": "0x1E9c172610b6251A1e3Bf916b9Ea47f506072651",
   "usdcAddress": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-  "legacyBridgeAddress": "0x762D33a4cc7cCd3102028eab25D1Fb73Beae5cB2",
-  "wrappedWydaAddress": "0x0842f69c42817CB14F4C6dc923289C159fd9e28e",
-  "wrappedUsdcAddress": "0x23b5dd0Cc40298ad7Cd54ACB07eE0906A7baD136",
-  "bridgeStartBlock": 65787041
+  "legacyBridgeAddress": "0x862187E6038139d68D3A2eAdD2098368f414dB57",
+  "wrappedWydaAddress": "",
+  "wrappedUsdcAddress": "",
+  "bridgeStartBlock": 65886594
 }

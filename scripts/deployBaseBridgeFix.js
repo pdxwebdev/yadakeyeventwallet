@@ -7,11 +7,11 @@ const { ethers, network } = pkg;
 const OUT = "./deployments-base-fix.json";
 const APP_DEPLOYMENT = "./src/shared/baseDeployment.json";
 
-const OLD_BRIDGE = "0x762D33a4cc7cCd3102028eab25D1Fb73Beae5cB2";
+const OLD_BRIDGE = "0x862187E6038139d68D3A2eAdD2098368f414dB57";
 const REGISTRY = "0x9E47882d784c17cD7b91dad45F2A97e461DEE117";
 const WYDA = "0x1E9c172610b6251A1e3Bf916b9Ea47f506072651";
 const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
-const WRAPPED_TOKEN_IMPL = "0x6CAD92725F3DD4E12108DEa5144Dbc0B2a3e30F6";
+const SWAP_ADAPTER = "0x9bBC288388AF2715f72058B2191Ed7fAFB5EC75F";
 const FEE_SIGNER = "0xBf9BDa18210cD7e98cF451f8a900C36e457c4bDd";
 const EXPECTED_OWNER = "0xcAaC842120AF5667c8C88Af9205171b7e2F54c3a";
 
@@ -104,10 +104,20 @@ async function main() {
     throw new Error("New bridge registry mismatch.");
   }
 
+  if (!state.wrappedTokenImplAddress) {
+    const Impl = await ethers.getContractFactory("WrappedToken", signer);
+    const impl = await Impl.deploy();
+    await impl.waitForDeployment();
+    state.wrappedTokenImplAddress = await impl.getAddress();
+    state.wrappedTokenImplTx = impl.deploymentTransaction().hash;
+    save(OUT, state);
+    console.log("New WrappedToken impl:", state.wrappedTokenImplAddress);
+  }
+
   if (!state.beaconAddress) {
     const Beacon = await ethers.getContractFactory("WrappedTokenBeacon", signer);
     const beacon = await Beacon.deploy(
-      WRAPPED_TOKEN_IMPL,
+      state.wrappedTokenImplAddress,
       state.bridgeAddress,
       owner
     );
@@ -135,35 +145,22 @@ async function main() {
     console.log("setFeeSigner:", tx.hash);
   }
 
-  const pairs = [
-    { original: WYDA, name: "Wrapped YadaCoin", symbol: "WYDA", key: "wrappedWyda" },
-    { original: USDC, name: "Wrapped USD Coin", symbol: "wUSDC", key: "wrappedUsdc" },
-  ];
-
-  for (const pair of pairs) {
-    const before = await retryView(() => bridge.tokenPairs(pair.original));
-    if (before[1] === ethers.ZeroAddress) {
-      const tx = await bridge.seedTokenPair(pair.original, pair.name, pair.symbol);
-      await tx.wait();
-      state[`${pair.key}Tx`] = tx.hash;
-      save(OUT, state);
-      console.log(`seedTokenPair ${pair.symbol}:`, tx.hash);
-    }
-    const after = await retryView(() => bridge.tokenPairs(pair.original));
-    if (after[1] === ethers.ZeroAddress) {
-      throw new Error(`Token pair ${pair.original} was not registered.`);
-    }
-    state[pair.key] = after[1];
-    state[`${pair.key}Original`] = after[0];
+  if ((await retryView(() => bridge.yadaCoinOriginal())).toLowerCase() !== WYDA.toLowerCase()) {
+    const tx = await bridge.setYadaCoinOriginal(WYDA);
+    await tx.wait();
+    state.setYadaCoinOriginalTx = tx.hash;
     save(OUT, state);
-    console.log(`${pair.symbol} wrapped token:`, after[1]);
+    console.log("setYadaCoinOriginal:", tx.hash);
   }
-
-  for (const key of ["wrappedWyda", "wrappedUsdc"]) {
-    const token = await ethers.getContractAt("WrappedToken", state[key], signer);
-    if ((await retryView(() => token.bridge())).toLowerCase() !== state.bridgeAddress.toLowerCase()) {
-      throw new Error(`${key} is not bound to the new bridge.`);
-    }
+  if (
+    (await retryView(() => bridge.swapUsdc())).toLowerCase() !== USDC.toLowerCase() ||
+    (await retryView(() => bridge.swapPool())).toLowerCase() !== SWAP_ADAPTER.toLowerCase()
+  ) {
+    const tx = await bridge.setSwapRoute(USDC, SWAP_ADAPTER);
+    await tx.wait();
+    state.setSwapRouteTx = tx.hash;
+    save(OUT, state);
+    console.log("setSwapRoute:", tx.hash);
   }
 
   const registry = await ethers.getContractAt("KeyLogRegistry", REGISTRY, signer);
@@ -175,7 +172,14 @@ async function main() {
     console.log("registry.setAuthorizedCaller:", tx.hash);
   }
 
-  const wyda = await ethers.getContractAt("MockERC20", WYDA, signer);
+  const wyda = new ethers.Contract(
+    WYDA,
+    [
+      "function bridge() view returns (address)",
+      "function setBridge(address _bridge)",
+    ],
+    signer
+  );
   if ((await retryView(() => wyda.bridge())).toLowerCase() !== state.bridgeAddress.toLowerCase()) {
     const tx = await wyda.setBridge(state.bridgeAddress);
     await tx.wait();
@@ -194,13 +198,11 @@ async function main() {
   const app = load(APP_DEPLOYMENT);
   app.bridgeAddress = state.bridgeAddress;
   app.beaconAddress = state.beaconAddress;
-  app.wrappedTokenImplementation = WRAPPED_TOKEN_IMPL;
+  app.wrappedTokenImplementation = state.wrappedTokenImplAddress;
   app.keyLogRegistryAddress = REGISTRY;
   app.yadaERC20Address = WYDA;
   app.usdcAddress = USDC;
   app.legacyBridgeAddress = OLD_BRIDGE;
-  app.wrappedWydaAddress = state.wrappedWyda;
-  app.wrappedUsdcAddress = state.wrappedUsdc;
   app.bridgeStartBlock = state.bridgeStartBlock;
   save(APP_DEPLOYMENT, app);
 

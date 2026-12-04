@@ -874,11 +874,10 @@ function Bridge() {
         BRIDGE_ABI,
         signer
       );
-      const tx = await bridge.addTokenPair(
+      const tx = await bridge.seedTokenPair(
         originalToken,
         tokenName,
-        tokenSymbol,
-        isCrossChain
+        tokenSymbol
       );
       await tx.wait();
       setStatus("Token pair added successfully");

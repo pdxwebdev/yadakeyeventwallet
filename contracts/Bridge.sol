@@ -26,6 +26,10 @@ interface IUsdcPool {
     function swapUsdcForWyda(uint256 amountIn, uint256 minOut) external returns (uint256);
 }
 
+interface IWrappedTokenBeacon {
+    function upgradeTo(address newImplementation) external;
+}
+
 interface IERC20Approve {
     function approve(address spender, uint256 amount) external returns (bool);
 }
@@ -122,6 +126,9 @@ contract Bridge is Ownable, ReentrancyGuard {
     address public relayer;
     address public feeSigner;
     address public wrappedTokenBeacon;
+    address public yadaCoinOriginal;
+    address public swapUsdc;
+    address public swapPool;
 
     struct TokenPairData {
         address originalToken;
@@ -160,6 +167,7 @@ contract Bridge is Ownable, ReentrancyGuard {
     error YadaWrapAlreadyFulfilled();
     error NotRelayer();
     error InvalidPayoutBinding();
+    error SwapRouteNotAllowed();
 
     uint256 private constant PUBLIC_KEY_LENGTH = 64;
     uint256 private constant MAX_TOKEN_PAIRS = 10;
@@ -201,31 +209,13 @@ contract Bridge is Ownable, ReentrancyGuard {
         IERC20(token).safeTransfer(to, amount);
     }
 
-    function deregisterTokenPair(address token) external onlyOwner {
-        TokenPairData memory pair = tokenPairs[token];
-        if (pair.wrappedToken == address(0)) revert TokenPairNotSupported();
-
-        // Clear both directions of the mapping
-        delete tokenPairs[pair.originalToken];
-        delete tokenPairs[pair.wrappedToken];
-
-        // Remove from supportedOriginalTokens (swap-and-pop)
-        for (uint256 i = 0; i < supportedOriginalTokens.length; i++) {
-            if (supportedOriginalTokens[i] == pair.originalToken) {
-                supportedOriginalTokens[i] = supportedOriginalTokens[supportedOriginalTokens.length - 1];
-                supportedOriginalTokens.pop();
-                break;
-            }
-        }
-    }
-
     function _verifyFee(FeeInfo memory feeInfo) internal view returns (uint256) {
         if (feeInfo.expires < block.timestamp) revert PermitDeadlineExpired();
         uint8 decimals = (feeInfo.token == address(0)) ? 18 : IERC20WithDecimals(feeInfo.token).decimals();
         uint256 maxFeeRate = 10 ** decimals;
-        if (feeInfo.fee > maxFeeRate) revert InvalidFeeRate();
+        if (feeInfo.fee > maxFeeRate / 10) revert InvalidFeeRate();
         bytes32 messageHash = keccak256(
-            abi.encode(feeInfo.token, feeInfo.fee, feeInfo.expires)
+            abi.encode(feeInfo.token, feeInfo.fee, feeInfo.expires, block.chainid, address(this))
         ).toEthSignedMessageHash();
         address signer = messageHash.recover(feeInfo.signature);
         if (signer != feeSigner) revert InvalidSignature();
@@ -359,24 +349,7 @@ contract Bridge is Ownable, ReentrancyGuard {
                         }
                     }
                 }
-                try IERC20Permit2(permit.token).permit(
-                    ectx.user,
-                    address(this),
-                    permit.amount,
-                    permit.deadline,
-                    permit.v,
-                    permit.r,
-                    permit.s
-                ) {} catch {
-                    if (
-                        IERC20(permit.token).allowance(
-                            ectx.user,
-                            address(this)
-                        ) < permit.amount
-                    ) {
-                        revert InsufficientAllowance();
-                    }
-                }
+                _tryPermit(permit.token, ectx.user, permit.amount, permit.deadline, permit.v, permit.r, permit.s);
             }
 
             uint256 feeRate = 0;
@@ -447,8 +420,6 @@ contract Bridge is Ownable, ReentrancyGuard {
     ) internal {
         TokenPairData memory pair = tokenPairs[permit.token];
         if (pair.wrappedToken == address(0)) revert TokenPairNotSupported();
-        // Balance check for unwrap
-        if (WrappedToken(permit.token).balanceOf(hctx.user) < recipient.amount) revert InsufficientBalance();
 
         IERC20(permit.token).safeTransferFrom(hctx.user, address(this), recipient.amount);
         WrappedToken(permit.token).burn(address(this), recipient.amount);
@@ -495,6 +466,20 @@ contract Bridge is Ownable, ReentrancyGuard {
         if (!success) revert TransferFailed();
     }
 
+    function _tryPermit(
+        address token,
+        address user,
+        uint256 value,
+        uint256 deadline,
+        uint8 v,
+        bytes32 r,
+        bytes32 s
+    ) private {
+        try IERC20Permit2(token).permit(user, address(this), value, deadline, v, r, s) {} catch {
+            if (IERC20(token).allowance(user, address(this)) < value) revert InsufficientAllowance();
+        }
+    }
+
     function _verifySignature(bytes32 messageHash, bytes memory signature, address expectedSigner) internal pure returns (bool) {
         bytes32 ethSignedMessageHash = messageHash.toEthSignedMessageHash();
         return ethSignedMessageHash.recover(signature) == expectedSigner;
@@ -506,13 +491,13 @@ contract Bridge is Ownable, ReentrancyGuard {
         address unconfirmedPublicKey = getAddressFromPublicKey(ctx.unconfirmed.publicKey);
         if (msg.sender != unconfirmedPublicKey) revert InvalidPublicKey();
         uint256 nonce = nonces[msg.sender];
-        bytes32 unconfirmedHash = keccak256(abi.encode(ctx.token, ctx.newTokenPairs, ctx.unconfirmed, nonce));
+        bytes32 unconfirmedHash = keccak256(abi.encode(ctx.token, ctx.newTokenPairs, ctx.unconfirmed, nonce, block.chainid, address(this)));
         if (ctx.unconfirmed.outputAddress == address(0)) revert ZeroAddress();
         if (!_verifySignature(unconfirmedHash, ctx.unconfirmedSignature, getAddressFromPublicKey(ctx.unconfirmed.publicKey))) {
             revert InvalidSignature();
         }
         if (ctx.confirming.outputAddress != address(0)) {
-            bytes32 confirmingHash = keccak256(abi.encode(ctx.token, ctx.newTokenPairs, ctx.confirming, nonce + 1));
+            bytes32 confirmingHash = keccak256(abi.encode(ctx.token, ctx.newTokenPairs, ctx.confirming, nonce + 1, block.chainid, address(this)));
             if (!_verifySignature(confirmingHash, ctx.confirmingSignature, getAddressFromPublicKey(ctx.confirming.publicKey))) {
                 revert InvalidSignature();
             }
@@ -645,15 +630,7 @@ contract Bridge is Ownable, ReentrancyGuard {
             if (permitSigner != expectedSigner) {
                 revert InvalidRecipientForNonMatchingSigner();
             }
-            IERC20Permit2(permit.token).permit(
-                expectedSigner,
-                address(this),
-                balance,
-                permit.deadline,
-                permit.v,
-                permit.r,
-                permit.s
-            );
+            _tryPermit(permit.token, expectedSigner, balance, permit.deadline, permit.v, permit.r, permit.s);
             IERC20(permit.token).safeTransferFrom(expectedSigner, latestEntry.prerotatedKeyHash, balance);
         }
     }
@@ -686,13 +663,11 @@ contract Bridge is Ownable, ReentrancyGuard {
         if (unconfirmedAddress != owner()) revert InvalidPublicKey();
 
         uint256 nonce = nonces[msg.sender];
-        bytes32 unconfirmedHash = keccak256(abi.encode(token, newImplementation, unconfirmed, nonce));
+        bytes32 unconfirmedHash = keccak256(abi.encode(token, newImplementation, unconfirmed, nonce, block.chainid, address(this)));
         if (!_verifySignature(unconfirmedHash, unconfirmedSignature, unconfirmedAddress)) revert InvalidSignature();
 
-        bytes32 confirmingHash = keccak256(abi.encode(token, newImplementation, confirming, nonce + 1));
+        bytes32 confirmingHash = keccak256(abi.encode(token, newImplementation, confirming, nonce + 1, block.chainid, address(this)));
         if (!_verifySignature(confirmingHash, confirmingSignature, getAddressFromPublicKey(confirming.publicKey))) revert InvalidSignature();
-
-        if (!keyLogRegistry.isValidOwnershipTransfer(owner(), confirming.prerotatedKeyHash)) revert InvalidOwnershipTransfer();
 
         // Register both keys in the log — consumes this key pair, preventing reuse
         keyLogRegistry.registerKeyLogPair(
@@ -712,14 +687,34 @@ contract Bridge is Ownable, ReentrancyGuard {
             })
         );
 
+        if (!keyLogRegistry.isValidOwnershipTransfer(owner(), confirming.prerotatedKeyHash)) revert InvalidOwnershipTransfer();
         nonces[msg.sender] += NONCE_INCREMENT;
         transferOwnership(confirming.prerotatedKeyHash);
-        UUPSUpgradeable(token).upgradeToAndCall(newImplementation, "");
+        if (tokenPairs[token].wrappedToken == token) {
+            IWrappedTokenBeacon(wrappedTokenBeacon).upgradeTo(newImplementation);
+        } else {
+            UUPSUpgradeable(token).upgradeToAndCall(newImplementation, "");
+        }
     }
 
     function setWrappedTokenBeacon(address _wrappedTokenBeacon) external onlyOwner {
         if (_wrappedTokenBeacon == address(0)) revert ZeroAddress();
         wrappedTokenBeacon = _wrappedTokenBeacon;
+    }
+
+    function setYadaCoinOriginal(address _yadaCoin) external onlyOwner {
+        if (_yadaCoin == address(0)) revert ZeroAddress();
+        yadaCoinOriginal = _yadaCoin;
+    }
+
+    function setSwapRoute(address _usdc, address _pool) external onlyOwner {
+        if (_usdc == address(0) || _pool == address(0)) revert ZeroAddress();
+        swapUsdc = _usdc;
+        swapPool = _pool;
+    }
+
+    function renounceOwnership() public view override onlyOwner {
+        revert InvalidOwnershipTransfer();
     }
 
     function unwrap(
@@ -730,8 +725,7 @@ contract Bridge is Ownable, ReentrancyGuard {
         if (amount == 0) revert BurnAmountZero();
         if (bytes(yadacoinAddress).length == 0 || bytes(yadacoinAddress).length > 42) revert InvalidPublicKey();
 
-        TokenPairData memory pair = tokenPairs[wrappedToken];
-        if (pair.wrappedToken == address(0)) revert TokenPairNotSupported();
+        if (yadaCoinOriginal == address(0) || tokenPairs[wrappedToken].originalToken != yadaCoinOriginal) revert TokenPairNotSupported();
 
         // Transfer wrapped tokens to bridge and burn them (mirrors IMockERC20 burn logic)
         IMockERC20(wrappedToken).burn(msg.sender, amount);
@@ -759,6 +753,7 @@ contract Bridge is Ownable, ReentrancyGuard {
         if (msg.sender != owner() && msg.sender != relayer) revert NotRelayer();
         if (req.usdc == address(0) || req.pool == address(0) || req.wyda == address(0) || req.user == address(0)) revert ZeroAddress();
         if (req.amount == 0) revert BurnAmountZero();
+        if (req.usdc != swapUsdc || req.pool != swapPool || req.wyda != yadaCoinOriginal) revert SwapRouteNotAllowed();
         if (bytes(req.yadacoinAddress).length == 0 || bytes(req.yadacoinAddress).length > 42) revert InvalidPublicKey();
         _verifyPayoutBinding(req.user, req.yadacoinAddress, req.r, req.payoutSig);
         uint256 out = _pullSwapBurn(req);
@@ -766,7 +761,7 @@ contract Bridge is Ownable, ReentrancyGuard {
     }
 
     function _pullSwapBurn(RelaySwapRequest calldata req) private returns (uint256 out) {
-        IERC20Permit2(req.usdc).permit(req.user, address(this), req.amount, req.deadline, req.v, req.r, req.s);
+        _tryPermit(req.usdc, req.user, req.amount, req.deadline, req.v, req.r, req.s);
         IERC20(req.usdc).safeTransferFrom(req.user, address(this), req.amount);
         if (!IERC20Approve(req.usdc).approve(req.pool, req.amount)) revert TransferFailed();
         out = IUsdcPool(req.pool).swapUsdcForWyda(req.amount, req.minOut);

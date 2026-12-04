@@ -58,14 +58,6 @@ contract WrappedToken is Initializable, ERC20Upgradeable, ERC20PermitUpgradeable
         _burn(from, amount);
     }
 
-    function transfer(address to, uint256 amount) public override onlyBridge returns (bool) {
-        return super.transfer(to, amount);
-    }
-
-    function transferFrom(address from, address to, uint256 amount) public override onlyBridge returns (bool) {
-        return super.transferFrom(from, to, amount);
-    }
-
     function _authorizeUpgrade(address newImplementation) internal override {
         require(msg.sender == bridge, "Only bridge can upgrade");
     }

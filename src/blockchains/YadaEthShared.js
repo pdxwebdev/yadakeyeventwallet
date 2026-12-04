@@ -1253,12 +1253,15 @@ class YadaEthShared {
       };
 
       const nonce = await bridge.nonces(signer.address);
+      const { chainId: domainChainId } = await this.provider.getNetwork();
       const unconfirmedMessageHash = ethers.keccak256(
         ethers.AbiCoder.defaultAbiCoder().encode(signatureFields, [
           ethers.ZeroAddress,
           [],
           createParamsArrayFromObject(unconfirmedKeyData),
           nonce,
+          domainChainId,
+          bridge.target,
         ])
       );
       const unconfirmedSignature = await signer.signMessage(
@@ -2345,12 +2348,15 @@ class YadaEthShared {
         outputAddress: newParsedData.prerotatedKeyHash,
       };
 
+      const { chainId: domainChainId } = await this.provider.getNetwork();
       const unconfirmedMessageHash = ethers.keccak256(
         ethers.AbiCoder.defaultAbiCoder().encode(signatureFields, [
           token,
           tokenPairsToAdd,
           createParamsArrayFromObject(unconfirmedKeyData),
           nonce,
+          domainChainId,
+          bridge.target,
         ])
       );
       const unconfirmedSignature = await signer.signMessage(
@@ -2363,6 +2369,8 @@ class YadaEthShared {
           tokenPairsToAdd,
           createParamsArrayFromObject(confirmingKeyData),
           nonce + 1n,
+          domainChainId,
+          bridge.target,
         ])
       );
       const confirmingSignature = await newSigner.signMessage(
