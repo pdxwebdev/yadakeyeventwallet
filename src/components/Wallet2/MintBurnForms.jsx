@@ -77,11 +77,7 @@ const BASE_BRIDGE_START_BLOCK =
 const UNWRAP_STORAGE_KEY = "pendingYadaUnwraps";
 const UNWRAP_ATTEMPTS_KEY = "yadaUnwrapAttempts";
 const LOG_SPAN = 90000;
-const baseLogProvider = new ethers.JsonRpcProvider(
-  "https://base.rpc.blxrbdn.com",
-  8453,
-  { staticNetwork: true }
-);
+const baseLogProvider = localProvider;
 const FULFILLED_KEY = "yadaWrapFulfilled";
 
 const loadFulfilled = () => {
@@ -97,7 +93,7 @@ const saveFulfilled = (ids) => {
 };
 
 const BURN_CACHE_KEY = "yadaWydaBurnLogCache";
-const LOG_CONCURRENCY = 6;
+const LOG_CONCURRENCY = 3;
 const BURN_CONFIRMATIONS = 64;
 
 const loadBurnCache = (key) => {
@@ -126,6 +122,13 @@ const toBurnRow = (log) => ({
   amount: log.args.amount.toString(),
 });
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const isRateLimited = (error) => {
+  const text = `${error?.code || ""} ${error?.message || ""} ${error?.info?.error?.message || ""}`;
+  return /429|-32011|request limit|rate.?limit|too many/i.test(text);
+};
+
 const fetchLogRange = async (contract, filter, from, to) => {
   if (from > to) return [];
   const ranges = [];
@@ -134,17 +137,64 @@ const fetchLogRange = async (contract, filter, from, to) => {
   }
   const results = new Array(ranges.length);
   let next = 0;
+  const queryWithRetry = async (rangeFrom, rangeTo) => {
+    let lastError;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        return await contract.queryFilter(filter, rangeFrom, rangeTo);
+      } catch (error) {
+        if (!isRateLimited(error)) throw error;
+        lastError = error;
+        await sleep(750 * 2 ** attempt + Math.floor(Math.random() * 250));
+      }
+    }
+    throw lastError;
+  };
   const worker = async () => {
     while (next < ranges.length) {
       const index = next++;
       const [rangeFrom, rangeTo] = ranges[index];
-      results[index] = await contract.queryFilter(filter, rangeFrom, rangeTo);
+      results[index] = await queryWithRetry(rangeFrom, rangeTo);
     }
   };
   await Promise.all(
     Array.from({ length: Math.min(LOG_CONCURRENCY, ranges.length) }, worker)
   );
   return results.flat();
+};
+
+const saveBridgeUnwrap = (record) => {
+  const api = import.meta.env.VITE_API_URL || "";
+  axios
+    .post(`${api}/crypto-onramp/wallet-unwrap-logs`, record)
+    .catch((error) => console.warn("unwrap record not saved:", error.message));
+};
+
+const markBridgeUnwrapPaid = (payout, yadaTxn) => {
+  const txHash = String(payout.relationship || "").toLowerCase();
+  if (!/^0x[0-9a-f]{64}$/.test(txHash)) return;
+  const api = import.meta.env.VITE_API_URL || "";
+  axios
+    .post(`${api}/crypto-onramp/unwrap-fulfilled`, {
+      tx_hash: txHash,
+      yada_txn: String(yadaTxn || ""),
+    })
+    .catch((error) => console.warn("unwrap payout not recorded:", error.message));
+};
+
+const unwrapLogsUrl = (bridgeAddress, wydaAddress) =>
+  `${import.meta.env.VITE_API_URL || ""}/crypto-onramp/wallet-unwrap-logs?bridge=${encodeURIComponent(
+    bridgeAddress
+  )}&wrapped=${encodeURIComponent(wydaAddress)}`;
+
+const loadUnwrapLogsViaServer = async (bridgeAddress, wydaAddress) => {
+  const res = await axios.get(unwrapLogsUrl(bridgeAddress, wydaAddress), {
+    timeout: 20000,
+  });
+  const rows = Array.isArray(res.data?.rows)
+    ? res.data.rows.map(toBurnRow)
+    : [];
+  return { rows, latest: Number(res.data?.latest) };
 };
 
 const TokenManagementForm = ({
@@ -344,7 +394,9 @@ const TokenManagementForm = ({
 
   const loadPermitRequests = async () => {
     try {
-      const permitRes = await axios.get("/crypto-onramp/pending-permits");
+      const permitRes = await axios.get(
+        `${import.meta.env.VITE_API_URL || ""}/crypto-onramp/pending-permits`
+      );
       setPermitRequests(Array.isArray(permitRes.data?.permits) ? permitRes.data.permits : []);
     } catch {
       setPermitRequests([]);
@@ -365,6 +417,9 @@ const TokenManagementForm = ({
   };
 
   const swapPermit = async (request) => {
+    if (request.inventory || !request.r) {
+      throw new Error("This onramp has no signed permit yet");
+    }
     if (!appContext.privateKey?.privateKey) {
       throw new Error("Scan the bridge owner key first");
     }
@@ -406,7 +461,12 @@ const TokenManagementForm = ({
 
     const receipt = await tx.wait();
     if (receipt.status !== 1) throw new Error("relaySwap failed");
-    await axios.post("/crypto-onramp/pending-swap", {
+    const api = import.meta.env.VITE_API_URL || "";
+    await axios.post(`${api}/crypto-onramp/permit-swapped`, {
+      session_id: request.session_id,
+      tx_hash: receipt.hash,
+    });
+    await axios.post(`${api}/crypto-onramp/pending-swap`, {
       session_id: request.session_id,
       status: "fulfilled",
     });
@@ -426,6 +486,14 @@ const TokenManagementForm = ({
       inMempool: false,
     });
     localStorage.setItem(UNWRAP_STORAGE_KEY, JSON.stringify(saved.slice(0, 50)));
+    saveBridgeUnwrap({
+      tx_hash: receipt.hash,
+      block_number: burned?.blockNumber ?? receipt.blockNumber,
+      log_index: burned?.index ?? 0,
+      wallet_address: request.wallet_address,
+      yadacoin_address: request.yadacoin_address,
+      yda_amount: burned ? BigInt(burned.topics[3]).toString() : "0",
+    });
     return {
       hash: receipt.hash,
       ydaAmount,
@@ -460,7 +528,7 @@ const TokenManagementForm = ({
     for (const request of ordered) {
       const wallet = String(request.wallet_address || "").toLowerCase();
       if (used.has(wallet + ":" + (request.nonce || request.value))) {
-        await axios.post("/crypto-onramp/pending-swap", {
+        await axios.post(`${import.meta.env.VITE_API_URL || ""}/crypto-onramp/pending-swap`, {
           session_id: request.session_id,
           status: "fulfilled",
         });
@@ -539,6 +607,7 @@ const TokenManagementForm = ({
               confirmingId: result.confirming.id,
               submittedAt: Date.now(),
             });
+            markBridgeUnwrapPaid(payout, result.action.id);
           }
         } catch (error) {
           unwrapError = error;
@@ -591,37 +660,27 @@ const TokenManagementForm = ({
         return;
       }
       const explorer = "https://basescan.org";
-      const logProvider = baseLogProvider;
       const wydaAddress = baseAddresses.yadaERC20Address;
-      const latest = await logProvider.getBlockNumber();
-      const cacheKey = `${bridgeAddress.toLowerCase()}:${wydaAddress.toLowerCase()}`;
-      const cache = loadBurnCache(cacheKey);
-      const defaultStart = Math.max(
-        0,
-        Math.min(
-          BASE_BRIDGE_START_BLOCK > latest
-            ? latest - 500000
-            : BASE_BRIDGE_START_BLOCK,
-          latest - 500000
-        )
-      );
-      const start = cache ? cache.toBlock + 1 : defaultStart;
-      const bridge = new ethers.Contract(bridgeAddress, BRIDGE_ABI, logProvider);
-      const filter = bridge.filters.BurnForYadaCoinWithdrawal(null, wydaAddress);
-      const fresh = (await fetchLogRange(bridge, filter, start, latest)).map(toBurnRow);
-      const finalizedTo = latest - BURN_CONFIRMATIONS;
-      const newlyFinal = fresh.filter((row) => row.blockNumber <= finalizedTo);
-      const cachedRows = cache ? cache.rows : [];
-      const cacheToBlock = Math.max(finalizedTo, cache ? cache.toBlock : -1);
-      if (cacheToBlock > (cache ? cache.toBlock : -1)) {
-        saveBurnCache({
-          key: cacheKey,
-          toBlock: cacheToBlock,
-          rows: [...cachedRows, ...newlyFinal],
-        });
+      // The server owns the bridge log scan; the browser never queries Base logs,
+      // which public RPCs rate limit. A server error must not wipe the list.
+      let rows = [];
+      try {
+        ({ rows } = await loadUnwrapLogsViaServer(bridgeAddress, wydaAddress));
+      } catch (error) {
+        console.warn("unwrap log proxy unavailable:", error.message || error);
+        rows = loadStoredUnwraps().map((row) => ({
+          id: row.id,
+          txHash: row.txHash,
+          blockNumber: 0,
+          index: 0,
+          destination: row.destination,
+          amount: BigInt(
+            Math.round(Number(row.amount || 0) * 1e18)
+          ).toString(),
+        }));
       }
       const burnRows = new Map();
-      for (const row of [...cachedRows, ...fresh]) burnRows.set(row.id, row);
+      for (const row of rows) burnRows.set(row.id, row);
       const requests = [...burnRows.values()]
         .sort((a, b) => a.blockNumber - b.blockNumber || a.index - b.index)
         .map((row) => ({
@@ -1255,13 +1314,14 @@ const TokenManagementForm = ({
               <Table.Th>YadaCoin address</Table.Th>
               <Table.Th>USDC</Table.Th>
               <Table.Th>Wallet</Table.Th>
+              <Table.Th>Swap</Table.Th>
               <Table.Th />
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
             {permitRequests.length === 0 ? (
               <Table.Tr>
-                <Table.Td colSpan={4}>
+                <Table.Td colSpan={5}>
                   <Text size="sm" c="dimmed">No signed permits</Text>
                 </Table.Td>
               </Table.Tr>
@@ -1269,8 +1329,30 @@ const TokenManagementForm = ({
               permitRequests.map((request) => (
                 <Table.Tr key={request.session_id}>
                   <Table.Td><Text size="xs">{request.yadacoin_address}</Text></Table.Td>
-                  <Table.Td>{permitAmount(request.value)}</Table.Td>
+                  <Table.Td>
+                    {request.inventory ? (
+                      <Text size="xs" c="dimmed">not signed</Text>
+                    ) : (
+                      permitAmount(request.value)
+                    )}
+                  </Table.Td>
                   <Table.Td><Text size="xs">{request.wallet_address}</Text></Table.Td>
+                  <Table.Td>
+                    {request.inventory && !request.swap_tx ? (
+                      <Text size="xs" c="dimmed">awaiting permit</Text>
+                    ) : request.swap_tx ? (
+                      <Anchor
+                        href={`https://basescan.org/tx/${request.swap_tx}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        size="xs"
+                      >
+                        swapped
+                      </Anchor>
+                    ) : (
+                      <Text size="xs" c="dimmed">pending</Text>
+                    )}
+                  </Table.Td>
                   <Table.Td>
                     <Group gap={4} wrap="nowrap">
                       <Button

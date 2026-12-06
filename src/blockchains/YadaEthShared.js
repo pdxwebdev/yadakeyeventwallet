@@ -2621,10 +2621,12 @@ class YadaEthShared {
 
       const balanceWei = await this.provider.getBalance(previousSigner.address);
       const feeData = await this.provider.getFeeData();
-      const gasPrice = feeData.gasPrice ?? 20n * 10n ** 9n;
+      const maxFeePerGas = feeData.maxFeePerGas ?? feeData.gasPrice ?? 20n * 10n ** 9n;
+      const maxPriorityFeePerGas =
+        feeData.maxPriorityFeePerGas ?? ethers.parseUnits("0.001", "gwei");
       const gasLimit = 21000n;
-      const gasCost = gasPrice * gasLimit;
-      const amount = balanceWei - gasCost;
+      const gasCost = maxFeePerGas * gasLimit;
+      const amount = BigInt(balanceWei) - gasCost;
 
       if (amount <= 0n) {
         throw new Error(
@@ -2648,7 +2650,8 @@ class YadaEthShared {
         to: destination,
         value: amount,
         gasLimit,
-        gasPrice,
+        maxFeePerGas,
+        maxPriorityFeePerGas,
         nonce,
       });
 
